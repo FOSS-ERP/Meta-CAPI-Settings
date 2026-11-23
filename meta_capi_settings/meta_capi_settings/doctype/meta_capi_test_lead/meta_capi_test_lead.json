@@ -1,0 +1,17 @@
+{
+ "actions": [],
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": ["lead", "enabled"],
+ "fields": [
+  {"fieldname": "lead", "fieldtype": "Link", "in_list_view": 1, "label": "CRM Lead", "options": "CRM Lead", "reqd": 1},
+  {"default": "1", "fieldname": "enabled", "fieldtype": "Check", "in_list_view": 1, "label": "Enabled"}
+ ],
+ "istable": 1,
+ "module": "Meta CAPI Settings",
+ "name": "Meta CAPI Test Lead",
+ "permissions": [],
+ "sort_field": "modified",
+ "sort_order": "DESC"
+}

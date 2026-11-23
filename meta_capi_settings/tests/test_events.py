@@ -1,0 +1,16 @@
+from meta_capi_settings.events import STATUS_EVENTS, _normalise_email, _normalise_phone, _sha256
+
+
+def test_status_mapping():
+	assert STATUS_EVENTS["Qualified"] == ("Qualified Lead", "qualified")
+	assert STATUS_EVENTS["Junk"] == ("Bad Lead", "bad")
+	assert STATUS_EVENTS["Unqualified"] == ("Bad Lead", "bad")
+	assert "Contacted" not in STATUS_EVENTS
+	assert "Nurture" not in STATUS_EVENTS
+
+
+def test_customer_data_normalisation():
+	assert _normalise_email("  Test@Example.COM ") == "test@example.com"
+	assert _normalise_phone("+91 98765-43210") == "919876543210"
+	assert _normalise_phone("98765 43210") == "919876543210"
+	assert _sha256("test@example.com") == "973dfe463ec85785f5f95af5ba3906eedb2d931c24e69824a89ea65dba4e813b"

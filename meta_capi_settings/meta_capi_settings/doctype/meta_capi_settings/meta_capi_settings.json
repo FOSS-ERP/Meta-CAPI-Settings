@@ -1,0 +1,30 @@
+{
+ "actions": [],
+ "allow_rename": 0,
+ "creation": "2026-11-23 00:00:00.000000",
+ "doctype": "DocType",
+ "document_type": "Setup",
+ "engine": "InnoDB",
+ "field_order": ["enabled", "test_mode", "test_event_code", "connection_section", "dataset_id", "api_version", "access_token", "test_leads_section", "test_leads"],
+ "fields": [
+  {"default": "0", "fieldname": "enabled", "fieldtype": "Check", "label": "Enabled"},
+  {"default": "1", "fieldname": "test_mode", "fieldtype": "Check", "label": "Test Mode", "description": "When enabled, only active CRM Leads in the Test Leads table can be sent."},
+  {"fieldname": "test_event_code", "fieldtype": "Data", "label": "Meta Test Event Code", "depends_on": "eval:doc.test_mode"},
+  {"fieldname": "connection_section", "fieldtype": "Section Break", "label": "Meta Connection"},
+  {"fieldname": "dataset_id", "fieldtype": "Data", "label": "Dataset ID", "reqd": 1},
+  {"default": "v26.0", "fieldname": "api_version", "fieldtype": "Data", "label": "Graph API Version", "reqd": 1},
+  {"fieldname": "access_token", "fieldtype": "Password", "label": "Access Token", "reqd": 1},
+  {"fieldname": "test_leads_section", "fieldtype": "Section Break", "label": "Test Leads", "description": "Only these explicitly approved leads may send while Test Mode is enabled."},
+  {"fieldname": "test_leads", "fieldtype": "Table", "label": "Test Leads", "options": "Meta CAPI Test Lead"}
+ ],
+ "issingle": 1,
+ "links": [],
+ "modified": "2026-11-23 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Meta CAPI Settings",
+ "name": "Meta CAPI Settings",
+ "owner": "Administrator",
+ "permissions": [{"create": 1, "delete": 1, "email": 1, "export": 1, "print": 1, "read": 1, "role": "System Manager", "share": 1, "write": 1}],
+ "sort_field": "modified",
+ "sort_order": "DESC"
+}
