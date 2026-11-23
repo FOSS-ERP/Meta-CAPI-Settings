@@ -14,3 +14,10 @@ doc_events = {
 
 scheduler_events = {"hourly": ["meta_capi_settings.events.retry_failed_events"]}
 
+fixtures = [
+	{
+		"dt": "Custom Field",
+		"filters": [["name", "in", ["CRM Lead-meta_fbc"]]],
+	}
+]
+

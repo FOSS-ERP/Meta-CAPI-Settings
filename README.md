@@ -8,6 +8,8 @@ Frappe CRM to Meta Conversions API.
 - The integration is disabled by default.
 - Test mode is enabled by default.
 - In test mode, only CRM Leads explicitly added to **Meta CAPI Settings > Test Leads** can send.
+- Meta Instant Form leads use their stored Meta Lead ID. Website leads require both email and phone; the app hashes all available matching fields (email, phone, first name, last name, city and country).
+- To improve website attribution, the app adds a hidden `meta_fbc` CRM Lead field. The website-lead integration must populate it from the landing page's `_fbc` cookie or `fbclid`; it is sent to Meta un-hashed when present.
 - A successful `event_id` is never resent.
 - Failed events are retried by the hourly scheduler, up to five attempts, and never after seven days.
 

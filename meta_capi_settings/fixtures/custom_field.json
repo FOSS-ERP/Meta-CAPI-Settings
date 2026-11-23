@@ -1,0 +1,14 @@
+[
+ {
+  "doctype": "Custom Field",
+  "dt": "CRM Lead",
+  "fieldname": "meta_fbc",
+  "fieldtype": "Data",
+  "hidden": 1,
+  "insert_after": "facebook_form_id",
+  "label": "Meta FBC",
+  "module": "Meta CAPI Settings",
+  "name": "CRM Lead-meta_fbc",
+  "read_only": 1
+ }
+]

@@ -17,6 +17,10 @@ MAX_ATTEMPTS = 5
 MAX_EVENT_AGE = timedelta(days=7)
 
 
+class PayloadValidationError(ValueError):
+	"""A lead is missing the identifiers required by the agreed CAPI payload."""
+
+
 def handle_lead_after_insert(doc, method=None):
 	queue_event(doc.name, "Lead", "lead", event_time=doc.creation)
 
@@ -101,6 +105,10 @@ def send_event(log_name):
 		if not body.get("events_received"):
 			raise ValueError(f"Meta did not accept the event: {body}")
 		_update_log(log, "Succeeded", response=json.dumps(body), http_status=response.status_code, payload=payload)
+	except PayloadValidationError as exc:
+		# This cannot be resolved by a retry. The CRM user must add the missing
+		# customer identifiers before manually queuing a fresh event.
+		_update_log(log, "Skipped", response=str(exc), payload=locals().get("payload"))
 	except Exception as exc:
 		response = getattr(exc, "response", None)
 		body = response.text if response is not None else str(exc)
@@ -127,12 +135,33 @@ def retry_failed_events():
 
 def _build_payload(log, settings):
 	lead = frappe.get_doc("CRM Lead", log.lead)
-	user_data = {"external_id": [_sha256(lead.name)]}
+	user_data = {"external_id": [lead.name]}
 	if lead.facebook_lead_id:
 		user_data["lead_id"] = int(lead.facebook_lead_id)
-	for field, key, normalizer in (("email", "em", _normalise_email), ("mobile_no", "ph", _normalise_phone)):
+
+	email = _normalise_email(getattr(lead, "email", None))
+	phone = _normalise_phone(getattr(lead, "mobile_no", None) or getattr(lead, "phone", None))
+	# The agreed payload specification requires both email and phone for leads
+	# which did not originate from a Meta Instant Form.
+	if not lead.facebook_lead_id and not (email and phone):
+		raise PayloadValidationError(
+			"Website lead requires both a valid email address and phone number before it can be sent to Meta."
+		)
+	if email:
+		user_data["em"] = [_sha256(email)]
+	if phone:
+		user_data["ph"] = [_sha256(phone)]
+
+	for field, key, normalizer in (
+		("first_name", "fn", _normalise_name),
+		("last_name", "ln", _normalise_name),
+		("custom_city", "ct", _normalise_city),
+		("country", "country", _normalise_country),
+	):
 		if value := normalizer(getattr(lead, field, None)):
 			user_data[key] = [_sha256(value)]
+	if fbc := _normalise_fbc(getattr(lead, "meta_fbc", None) or getattr(lead, "fbc", None)):
+		user_data["fbc"] = fbc
 	payload = {
 		"data": [
 			{
@@ -179,7 +208,32 @@ def _normalise_phone(value):
 	digits = re.sub(r"\D", "", value or "")
 	if not digits:
 		return None
-	return digits if digits.startswith("91") else f"91{digits}"
+	if digits.startswith("00"):
+		digits = digits[2:]
+	# Existing CRM phone numbers are Indian. A bare ten-digit value is therefore
+	# completed with India's country code; an explicit international code is kept.
+	return f"91{digits}" if len(digits) == 10 else digits
+
+
+def _normalise_name(value):
+	value = re.sub(r"[^\w\s]", "", value or "", flags=re.UNICODE)
+	value = re.sub(r"\s+", " ", value).strip().lower()
+	return value or None
+
+
+def _normalise_city(value):
+	value = re.sub(r"\s+", "", value or "").lower()
+	return value or None
+
+
+def _normalise_country(value):
+	value = (value or "").strip().lower()
+	return value if len(value) == 2 and value.isalpha() else None
+
+
+def _normalise_fbc(value):
+	value = (value or "").strip()
+	return value or None
 
 
 def _sha256(value):
