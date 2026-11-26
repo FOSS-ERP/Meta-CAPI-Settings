@@ -2,10 +2,11 @@ import hashlib
 import json
 import re
 from datetime import timedelta
+from zoneinfo import ZoneInfo
 
 import frappe
 import requests
-from frappe.utils import get_datetime, now_datetime
+from frappe.utils import get_datetime, get_system_timezone, now_datetime
 
 
 STATUS_EVENTS = {
@@ -15,6 +16,7 @@ STATUS_EVENTS = {
 }
 MAX_ATTEMPTS = 5
 MAX_EVENT_AGE = timedelta(days=7)
+EVENT_LOG = "Meta CAPI Event Log"
 
 
 class PayloadValidationError(ValueError):
@@ -26,23 +28,15 @@ def handle_lead_after_insert(doc, method=None):
 
 
 def handle_lead_update(doc, method=None):
-	if not doc.has_value_changed("status"):
+	if doc.flags.in_insert or not doc.has_value_changed("status"):
 		return
 	if event := STATUS_EVENTS.get(doc.status):
 		queue_event(doc.name, *event, event_time=doc.modified)
 
 
 def handle_deal_after_insert(doc, method=None):
-	lead_name = next(
-		(
-			getattr(doc, field, None)
-			for field in ("lead", "lead_name", "source_lead")
-			if getattr(doc, field, None) and frappe.db.exists("CRM Lead", getattr(doc, field))
-		),
-		None,
-	)
-	if lead_name:
-		queue_event(lead_name, "Qualified Lead", "qualified", event_time=doc.creation)
+	if doc.lead:
+		queue_event(doc.lead, "Qualified Lead", "qualified", event_time=doc.creation)
 
 
 def queue_event(lead_name, event_name, suffix, event_time=None):
@@ -50,25 +44,41 @@ def queue_event(lead_name, event_name, suffix, event_time=None):
 	if not _app_is_installed() or not _is_send_allowed(lead_name):
 		return None
 
-	lead = frappe.get_doc("CRM Lead", lead_name)
+	lead = frappe.get_doc("CRM Lead", lead_name, for_update=True)
 	event_id = f"{lead.facebook_lead_id or lead.name}_{suffix}"
-	if frappe.db.exists("Meta CAPI Event Log", {"event_id": event_id, "status": "Succeeded"}):
+	# Also find an existing stage if the Meta ID was populated after it was queued.
+	if frappe.db.get_value(EVENT_LOG, {"lead": lead.name, "event_name": event_name}, for_update=True):
 		return None
 
-	log_name = frappe.db.get_value("Meta CAPI Event Log", {"event_id": event_id}, "name")
-	if not log_name:
-		log_name = frappe.get_doc(
-			{
-				"doctype": "Meta CAPI Event Log",
-				"lead": lead.name,
-				"event_name": event_name,
-				"event_id": event_id,
-				"event_time": get_datetime(event_time or now_datetime()),
-				"status": "Queued",
-			}
-		).insert(ignore_permissions=True).name
-	frappe.enqueue("meta_capi_settings.events.send_event", log_name=log_name, queue="short", enqueue_after_commit=True)
-	return log_name
+	log = frappe.get_doc(
+		{
+			"doctype": EVENT_LOG,
+			"lead": lead.name,
+			"event_name": event_name,
+			"event_id": event_id,
+			"event_time": get_datetime(event_time or now_datetime()),
+			"status": "Queued",
+		}
+	)
+	frappe.db.savepoint("meta_capi_insert")
+	try:
+		log.insert(ignore_permissions=True)
+	except frappe.UniqueValidationError:
+		frappe.db.rollback(save_point="meta_capi_insert")
+		return None
+	_enqueue_event(log.name)
+	return log.name
+
+
+def _enqueue_event(log_name):
+	frappe.enqueue(
+		"meta_capi_settings.events.send_event",
+		log_name=log_name,
+		queue="short",
+		enqueue_after_commit=True,
+		job_id=f"meta-capi-{log_name}",
+		deduplicate=True,
+	)
 
 
 @frappe.whitelist()
@@ -79,68 +89,96 @@ def queue_test_lead_event(lead_name):
 	settings = frappe.get_single("Meta CAPI Settings")
 	if not settings.test_mode:
 		frappe.throw("Queue Test Lead Event is available only while Test Mode is enabled.")
-	return queue_event(lead_name, "Lead", "lead")
+	creation = frappe.db.get_value("CRM Lead", lead_name, "creation")
+	return queue_event(lead_name, "Lead", "lead", event_time=creation)
 
 
 def send_event(log_name):
-	log = frappe.get_doc("Meta CAPI Event Log", log_name)
-	if log.status == "Succeeded":
+	log = frappe.get_doc(EVENT_LOG, log_name, for_update=True)
+	if log.status not in ("Queued", "Failed"):
 		return
-	if get_datetime(log.event_time) < now_datetime() - MAX_EVENT_AGE:
+	now = now_datetime()
+	if get_datetime(log.event_time) < now - MAX_EVENT_AGE:
 		_update_log(log, "Skipped", response="Event is older than Meta's seven-day acceptance window.")
+		return
+	if not _is_due(log, now):
 		return
 
 	settings = frappe.get_single("Meta CAPI Settings")
+	if not _is_send_allowed(log.lead, settings):
+		return
+
 	try:
 		payload = _build_payload(log, settings)
-		endpoint = f"https://graph.facebook.com/{settings.api_version}/{settings.dataset_id}/events"
+	except PayloadValidationError as exc:
+		_update_log(log, "Skipped", response=str(exc))
+		return
+
+	token = settings.get_password("access_token")
+	endpoint = f"https://graph.facebook.com/{settings.api_version}/{settings.dataset_id}/events"
+	try:
 		response = requests.post(
 			endpoint,
-			params={"access_token": settings.get_password("access_token", raise_exception=False)},
+			params={"access_token": token},
 			json=payload,
 			timeout=20,
+			allow_redirects=False,
 		)
-		response.raise_for_status()
+	except requests.RequestException as exc:
+		# Request exceptions may include the token-bearing URL.
+		_update_log(log, "Failed", response=type(exc).__name__, payload=payload)
+		return
+
+	try:
 		body = response.json()
-		if not body.get("events_received"):
-			raise ValueError(f"Meta did not accept the event: {body}")
-		_update_log(log, "Succeeded", response=json.dumps(body), http_status=response.status_code, payload=payload)
-	except PayloadValidationError as exc:
-		# This cannot be resolved by a retry. The CRM user must add the missing
-		# customer identifiers before manually queuing a fresh event.
-		_update_log(log, "Skipped", response=str(exc), payload=locals().get("payload"))
-	except Exception as exc:
-		response = getattr(exc, "response", None)
-		body = response.text if response is not None else str(exc)
-		_update_log(
-			log,
-			"Failed",
-			response=body,
-			http_status=getattr(response, "status_code", None),
-			payload=locals().get("payload"),
-		)
+	except ValueError:
+		body = None
+	accepted = (
+		200 <= response.status_code < 300
+		and isinstance(body, dict)
+		and body.get("events_received") == 1
+	)
+	_update_log(
+		log,
+		"Succeeded" if accepted else "Failed",
+		response=response.text.replace(token, "[redacted]"),
+		http_status=response.status_code,
+		payload=payload,
+	)
+
+
+def _is_due(log, now):
+	if log.status == "Queued":
+		return True
+	attempts = log.attempts or 0
+	return attempts < MAX_ATTEMPTS and now >= get_datetime(log.modified) + timedelta(
+		hours=2 ** max(0, attempts - 1)
+	)
 
 
 def retry_failed_events():
 	if not _app_is_installed():
 		return
-	cutoff = now_datetime() - MAX_EVENT_AGE
-	for name in frappe.get_all(
-		"Meta CAPI Event Log",
-		filters={"status": "Failed", "event_time": (">=", cutoff), "attempts": ("<", MAX_ATTEMPTS)},
-		pluck="name",
+	now = now_datetime()
+	for log in frappe.get_all(
+		EVENT_LOG,
+		filters={"status": ("in", ("Queued", "Failed")), "attempts": ("<", MAX_ATTEMPTS)},
+		fields=["name", "status", "attempts", "modified", "event_time"],
 	):
-		frappe.enqueue("meta_capi_settings.events.send_event", log_name=name, queue="short")
+		if get_datetime(log.event_time) < now - MAX_EVENT_AGE or _is_due(log, now):
+			_enqueue_event(log.name)
 
 
 def _build_payload(log, settings):
 	lead = frappe.get_doc("CRM Lead", log.lead)
 	user_data = {"external_id": [lead.name]}
 	if lead.facebook_lead_id:
+		if not re.fullmatch(r"[0-9]{15,17}", lead.facebook_lead_id):
+			raise PayloadValidationError("Meta Lead ID must contain 15 to 17 digits.")
 		user_data["lead_id"] = int(lead.facebook_lead_id)
 
 	email = _normalise_email(getattr(lead, "email", None))
-	phone = _normalise_phone(getattr(lead, "mobile_no", None) or getattr(lead, "phone", None))
+	phone = _normalise_phone(lead.get("mobile_no")) or _normalise_phone(lead.get("phone"))
 	# The agreed payload specification requires both email and phone for leads
 	# which did not originate from a Meta Instant Form.
 	if not lead.facebook_lead_id and not (email and phone):
@@ -155,10 +193,10 @@ def _build_payload(log, settings):
 	for field, key, normalizer in (
 		("first_name", "fn", _normalise_name),
 		("last_name", "ln", _normalise_name),
-		("custom_city", "ct", _normalise_city),
+		("city", "ct", _normalise_city),
 		("country", "country", _normalise_country),
 	):
-		if value := normalizer(getattr(lead, field, None)):
+		if value := normalizer(lead.get(field) or lead.get(f"custom_{field}")):
 			user_data[key] = [_sha256(value)]
 	if fbc := _normalise_fbc(getattr(lead, "meta_fbc", None) or getattr(lead, "fbc", None)):
 		user_data["fbc"] = fbc
@@ -166,7 +204,7 @@ def _build_payload(log, settings):
 		"data": [
 			{
 				"event_name": log.event_name,
-				"event_time": int(get_datetime(log.event_time).timestamp()),
+				"event_time": int(get_datetime(log.event_time).replace(tzinfo=ZoneInfo(get_system_timezone())).timestamp()),
 				"event_id": log.event_id,
 				"action_source": "system_generated",
 				"user_data": user_data,
@@ -175,7 +213,7 @@ def _build_payload(log, settings):
 		]
 	}
 	if settings.test_mode and settings.test_event_code:
-		payload["test_event_code"] = settings.test_event_code
+		payload["test_event_code"] = settings.test_event_code.strip()
 	return payload
 
 
@@ -189,11 +227,14 @@ def _update_log(log, status, response, http_status=None, payload=None):
 	log.save(ignore_permissions=True)
 
 
-def _is_send_allowed(lead_name):
-	settings = frappe.get_single("Meta CAPI Settings")
+def _is_send_allowed(lead_name, settings=None):
+	settings = settings or frappe.get_single("Meta CAPI Settings")
 	if not settings.enabled or not settings.dataset_id or not settings.get_password("access_token", raise_exception=False):
 		return False
-	return not settings.test_mode or any(row.lead == lead_name and row.enabled for row in settings.test_leads)
+	return not settings.test_mode or (
+		bool((settings.test_event_code or "").strip())
+		and any(row.lead == lead_name and row.enabled for row in settings.test_leads)
+	)
 
 
 def _app_is_installed():
