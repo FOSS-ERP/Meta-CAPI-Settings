@@ -169,16 +169,30 @@ def retry_failed_events():
 			_enqueue_event(log.name)
 
 
+
 def _build_payload(log, settings):
 	lead = frappe.get_doc("CRM Lead", log.lead)
 	user_data = {"external_id": [lead.name]}
-	if lead.facebook_lead_id:
-		if not re.fullmatch(r"[0-9]{15,17}", lead.facebook_lead_id):
-			raise PayloadValidationError("Meta Lead ID must contain 15 to 17 digits.")
-		user_data["lead_id"] = int(lead.facebook_lead_id)
 
-	email = _normalise_email(getattr(lead, "email", None))
-	phone_fields = ["mobile_no", "phone", "mobile", "phone_number"]
+	if lead.facebook_lead_id:
+		facebook_lead_id = str(lead.facebook_lead_id).strip()
+		if not re.fullmatch(r"[0-9]{15,17}", facebook_lead_id):
+			raise PayloadValidationError(
+				"Meta Lead ID must contain 15 to 17 digits."
+			)
+		user_data["lead_id"] = int(facebook_lead_id)
+
+	# Email is optional.
+	email = _normalise_email(lead.get("email"))
+
+	# Read phone from available CRM fields.
+	phone_fields = [
+		"mobile_no",
+		"phone",
+		"mobile",
+		"phone_number",
+	]
+
 	phone = next(
 		(
 			normalized
@@ -187,14 +201,19 @@ def _build_payload(log, settings):
 		),
 		None,
 	)
-	# The agreed payload specification requires both email and phone for leads
-	# which did not originate from a Meta Instant Form.
-	if not lead.facebook_lead_id and not (email and phone):
+
+	# Website leads require a valid phone number.
+	# Email is optional.
+	if not lead.facebook_lead_id and not phone:
 		raise PayloadValidationError(
-			"Website lead requires both a valid email address and phone number before it can be sent to Meta."
+			"Website lead requires a valid phone number before it can be sent to Meta."
 		)
+
+	# Include email only when available.
 	if email:
 		user_data["em"] = [_sha256(email)]
+
+	# Include phone when available.
 	if phone:
 		user_data["ph"] = [_sha256(phone)]
 
@@ -204,25 +223,41 @@ def _build_payload(log, settings):
 		("city", "ct", _normalise_city),
 		("country", "country", _normalise_country),
 	):
-		if value := normalizer(lead.get(field) or lead.get(f"custom_{field}")):
+		if value := normalizer(
+			lead.get(field) or lead.get(f"custom_{field}")
+		):
 			user_data[key] = [_sha256(value)]
-	if fbc := _normalise_fbc(getattr(lead, "meta_fbc", None) or getattr(lead, "fbc", None)):
+
+	if fbc := _normalise_fbc(
+		getattr(lead, "meta_fbc", None) or getattr(lead, "fbc", None)
+	):
 		user_data["fbc"] = fbc
+
 	payload = {
 		"data": [
 			{
 				"event_name": log.event_name,
-				"event_time": int(get_datetime(log.event_time).replace(tzinfo=ZoneInfo(get_system_timezone())).timestamp()),
+				"event_time": int(
+					get_datetime(log.event_time)
+					.replace(tzinfo=ZoneInfo(get_system_timezone()))
+					.timestamp()
+				),
 				"event_id": log.event_id,
 				"action_source": "system_generated",
 				"user_data": user_data,
-				"custom_data": {"event_source": "crm", "lead_event_source": "Frappe CRM"},
+				"custom_data": {
+					"event_source": "crm",
+					"lead_event_source": "Frappe CRM",
+				},
 			}
 		]
 	}
+
 	if settings.test_mode and settings.test_event_code:
 		payload["test_event_code"] = settings.test_event_code.strip()
+
 	return payload
+
 
 
 def _update_log(log, status, response, http_status=None, payload=None):
