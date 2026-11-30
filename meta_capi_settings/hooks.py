@@ -14,10 +14,14 @@ doc_events = {
 
 scheduler_events = {"hourly": ["meta_capi_settings.events.retry_failed_events"]}
 
+# Runs on public website pages as well as Frappe Web Forms. It only writes
+# tracking values when the corresponding hidden Web Form fields are present.
+web_include_js = ["/assets/meta_capi_settings/js/meta_capi_web_form_tracking.js"]
+
 fixtures = [
 	{
 		"dt": "Custom Field",
-		"filters": [["name", "in", ["CRM Lead-meta_fbc"]]],
+		"filters": [["name", "in", ["CRM Lead-meta_fbc", "CRM Lead-meta_fbclid"]]],
 	}
 ]
 
