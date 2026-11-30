@@ -178,7 +178,15 @@ def _build_payload(log, settings):
 		user_data["lead_id"] = int(lead.facebook_lead_id)
 
 	email = _normalise_email(getattr(lead, "email", None))
-	phone = _normalise_phone(lead.get("mobile_no")) or _normalise_phone(lead.get("phone"))
+	phone_fields = ["mobile_no", "phone", "mobile", "phone_number"]
+	phone = next(
+		(
+			normalized
+			for field in phone_fields
+			if (normalized := _normalise_phone(lead.get(field)))
+		),
+		None,
+	)
 	# The agreed payload specification requires both email and phone for leads
 	# which did not originate from a Meta Instant Form.
 	if not lead.facebook_lead_id and not (email and phone):
