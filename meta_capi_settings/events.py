@@ -37,8 +37,26 @@ def handle_lead_update(doc, method=None):
 		return
 	previous = doc.get_doc_before_save()
 	previous_status = previous.status if previous else None
-	if event := _status_event_for_transition(previous_status, doc.status):
-		queue_event(doc.name, *event, event_time=doc.modified)
+	event = STATUS_EVENTS.get(doc.status)
+	if not event:
+		_log_skipped_status(
+			doc,
+			("Status Change", "status"),
+			previous_status,
+			"No Meta classification is configured for this CRM status.",
+		)
+		return
+	if event == STATUS_EVENTS.get(previous_status):
+		_log_skipped_status(doc, event, previous_status, "Both statuses map to the same Meta event.")
+		return
+	log_name = queue_event(doc.name, *event, event_time=doc.modified, crm_status=doc.status)
+	if not log_name:
+		_log_skipped_status(
+			doc,
+			event,
+			previous_status,
+			f"A {event[0]} event was already logged for this lead; duplicate Meta event suppressed.",
+		)
 
 
 def _status_event_for_transition(previous_status, current_status):
@@ -47,6 +65,30 @@ def _status_event_for_transition(previous_status, current_status):
 	if current_event and current_event != STATUS_EVENTS.get(previous_status):
 		return current_event
 	return None
+
+
+def _log_skipped_status(doc, event, previous_status, reason):
+	"""Record a CRM status transition that should not send another Meta event."""
+	if not _app_is_installed():
+		return None
+	event_time = get_datetime(doc.modified or now_datetime())
+	transition = f"{doc.name}:{previous_status}:{doc.status}:{event_time.isoformat()}"
+	transition_id = hashlib.sha256(transition.encode()).hexdigest()
+	event_id = f"status_{transition_id}"
+	if frappe.db.exists(EVENT_LOG, {"event_id": event_id}):
+		return frappe.db.get_value(EVENT_LOG, {"event_id": event_id}, "name")
+	return frappe.get_doc(
+		{
+			"doctype": EVENT_LOG,
+			"lead": doc.name,
+			"crm_status": doc.status,
+			"event_name": event[0],
+			"event_id": event_id,
+			"event_time": event_time,
+			"status": "Skipped",
+			"response": f"CRM status changed from {previous_status or 'unset'} to {doc.status}. {reason}",
+		}
+	).insert(ignore_permissions=True).name
 
 
 def handle_deal_after_insert(doc, method=None):
@@ -71,6 +113,7 @@ def queue_event(
 		{
 			"doctype": EVENT_LOG,
 			"lead": lead.name,
+			"crm_status": crm_status,
 			"event_name": event_name,
 			"event_id": event_id,
 			"event_time": get_datetime(event_time or now_datetime()),
