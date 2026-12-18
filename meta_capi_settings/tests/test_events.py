@@ -1,5 +1,6 @@
 from meta_capi_settings.events import (
 	STATUS_EVENTS,
+	_status_event_for_transition,
 	_normalise_city,
 	_normalise_country,
 	_normalise_email,
@@ -10,11 +11,26 @@ from meta_capi_settings.events import (
 
 
 def test_status_mapping():
+	assert STATUS_EVENTS["New"] == ("Lead", "lead")
+	assert STATUS_EVENTS["Contacted"] == ("Lead", "lead")
+	assert STATUS_EVENTS["Nurture"] == ("Qualified Lead", "qualified")
 	assert STATUS_EVENTS["Qualified"] == ("Qualified Lead", "qualified")
+	assert STATUS_EVENTS["Converted"] == ("Qualified Lead", "qualified")
 	assert STATUS_EVENTS["Junk"] == ("Bad Lead", "bad")
 	assert STATUS_EVENTS["Unqualified"] == ("Bad Lead", "bad")
-	assert "Contacted" not in STATUS_EVENTS
-	assert "Nurture" not in STATUS_EVENTS
+
+
+def test_same_meta_classification_does_not_emit_another_event():
+	assert _status_event_for_transition("New", "Contacted") is None
+	assert _status_event_for_transition("Nurture", "Qualified") is None
+	assert _status_event_for_transition("Qualified", "Converted") is None
+	assert _status_event_for_transition("Junk", "Unqualified") is None
+
+
+def test_crossing_meta_classifications_emits_new_event():
+	assert _status_event_for_transition("Contacted", "Nurture") == ("Qualified Lead", "qualified")
+	assert _status_event_for_transition("Converted", "Junk") == ("Bad Lead", "bad")
+	assert _status_event_for_transition("New", "Unqualified") == ("Bad Lead", "bad")
 
 
 def test_customer_data_normalisation():

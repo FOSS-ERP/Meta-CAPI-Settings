@@ -55,10 +55,12 @@ Remove the test event code, turn off Test Mode, and get approval before producti
 
 | Frappe CRM condition | Meta event |
 | --- | --- |
-| New lead | `Lead` |
-| `Qualified` or a CRM Deal is created | `Qualified Lead` |
-| `Junk` or `Unqualified` | `Bad Lead` |
-| `Contacted` / `Nurture` | No event |
+| `New`, `Contacted` | `Lead` |
+| `Nurture`, `Qualified`, `Converted` or a CRM Deal is created | `Qualified Lead` |
+| `Junk`, `Unqualified` | `Bad Lead` |
+
+Changing between statuses in the same group does not send another event. A status
+change sends an event only when it moves the lead to a different Meta classification.
 
 Tokens are stored in a Password field and are never committed to this repository.
 

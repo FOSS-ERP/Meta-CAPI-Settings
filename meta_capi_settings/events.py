@@ -35,8 +35,18 @@ def handle_lead_after_insert(doc, method=None):
 def handle_lead_update(doc, method=None):
 	if doc.flags.in_insert or not doc.has_value_changed("status"):
 		return
-	if event := STATUS_EVENTS.get(doc.status):
+	previous = doc.get_doc_before_save()
+	previous_status = previous.status if previous else None
+	if event := _status_event_for_transition(previous_status, doc.status):
 		queue_event(doc.name, *event, event_time=doc.modified)
+
+
+def _status_event_for_transition(previous_status, current_status):
+	"""Return an event only when a status change crosses Meta classifications."""
+	current_event = STATUS_EVENTS.get(current_status)
+	if current_event and current_event != STATUS_EVENTS.get(previous_status):
+		return current_event
+	return None
 
 
 def handle_deal_after_insert(doc, method=None):
