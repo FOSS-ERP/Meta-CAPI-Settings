@@ -5,9 +5,10 @@
  "creation": "2026-11-23 00:00:00.000000",
  "doctype": "DocType",
  "engine": "InnoDB",
- "field_order": ["lead", "event_name", "event_id", "event_time", "status", "attempts", "http_status", "response", "payload"],
+ "field_order": ["lead", "crm_status", "event_name", "event_id", "event_time", "status", "attempts", "http_status", "response", "payload"],
  "fields": [
   {"fieldname": "lead", "fieldtype": "Link", "in_list_view": 1, "label": "CRM Lead", "options": "CRM Lead", "reqd": 1},
+  {"fieldname": "crm_status", "fieldtype": "Data", "in_list_view": 1, "label": "CRM Status", "read_only": 1},
   {"fieldname": "event_name", "fieldtype": "Select", "in_list_view": 1, "label": "Event", "options": "Lead\nQualified Lead\nBad Lead", "reqd": 1},
   {"fieldname": "event_id", "fieldtype": "Data", "in_list_view": 1, "label": "Event ID", "read_only": 1, "reqd": 1, "unique": 1},
   {"fieldname": "event_time", "fieldtype": "Datetime", "label": "Event Time", "read_only": 1, "reqd": 1},

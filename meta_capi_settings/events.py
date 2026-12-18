@@ -29,7 +29,7 @@ class PayloadValidationError(ValueError):
 
 
 def handle_lead_after_insert(doc, method=None):
-	queue_event(doc.name, "Lead", "lead", event_time=doc.creation)
+	queue_event(doc.name, "Lead", "lead", event_time=doc.creation, crm_status=doc.status)
 
 
 def handle_lead_update(doc, method=None):
@@ -54,9 +54,11 @@ def handle_deal_after_insert(doc, method=None):
 		queue_event(doc.lead, "Qualified Lead", "qualified", event_time=doc.creation)
 
 
-def queue_event(lead_name, event_name, suffix, event_time=None):
-	"""Create one durable event log and enqueue it only when sending is permitted."""
-	if not _app_is_installed() or not _is_send_allowed(lead_name):
+def queue_event(
+	lead_name, event_name, suffix, event_time=None, crm_status=None, send=True, response=None
+):
+	"""Create a status-specific log and enqueue sendable Meta events."""
+	if not _app_is_installed():
 		return None
 
 	lead = frappe.get_doc("CRM Lead", lead_name, for_update=True)
