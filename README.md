@@ -40,10 +40,14 @@ Remove the test event code, turn off Test Mode, and get approval before producti
 
 | Frappe CRM condition | Meta event |
 | --- | --- |
-| New lead | `Lead` |
-| `Qualified` or a CRM Deal is created | `Qualified Lead` |
+| `New`, `Contacted` | `Lead` |
+| `Nurture`, `Qualified`, `Converted` or a CRM Deal is created | `Qualified Lead` |
 | `Junk` or `Unqualified` | `Bad Lead` |
-| `Contacted` / `Nurture` | No event |
+| Status change within the same Meta classification | Logged as `Skipped`; no event is sent |
+
+Each CRM status transition has its own event log and records the CRM Status. Transitions
+between statuses in the same classification are visible in the log as skipped and do not
+send duplicate Meta events.
 
 Tokens are stored in a Password field and are never committed to this repository.
 

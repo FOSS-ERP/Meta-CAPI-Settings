@@ -10,11 +10,13 @@ from meta_capi_settings.events import (
 
 
 def test_status_mapping():
+	assert STATUS_EVENTS["New"] == ("Lead", "lead")
+	assert STATUS_EVENTS["Contacted"] == ("Lead", "lead")
+	assert STATUS_EVENTS["Nurture"] == ("Qualified Lead", "qualified")
 	assert STATUS_EVENTS["Qualified"] == ("Qualified Lead", "qualified")
+	assert STATUS_EVENTS["Converted"] == ("Qualified Lead", "qualified")
 	assert STATUS_EVENTS["Junk"] == ("Bad Lead", "bad")
 	assert STATUS_EVENTS["Unqualified"] == ("Bad Lead", "bad")
-	assert "Contacted" not in STATUS_EVENTS
-	assert "Nurture" not in STATUS_EVENTS
 
 
 def test_customer_data_normalisation():

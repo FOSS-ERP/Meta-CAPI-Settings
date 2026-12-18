@@ -9,7 +9,11 @@ from frappe.utils import get_datetime, now_datetime
 
 
 STATUS_EVENTS = {
+	"New": ("Lead", "lead"),
+	"Contacted": ("Lead", "lead"),
+	"Nurture": ("Qualified Lead", "qualified"),
 	"Qualified": ("Qualified Lead", "qualified"),
+	"Converted": ("Qualified Lead", "qualified"),
 	"Junk": ("Bad Lead", "bad"),
 	"Unqualified": ("Bad Lead", "bad"),
 }
@@ -22,14 +26,22 @@ class PayloadValidationError(ValueError):
 
 
 def handle_lead_after_insert(doc, method=None):
-	queue_event(doc.name, "Lead", "lead", event_time=doc.creation)
+	queue_event(doc.name, "Lead", "lead", event_time=doc.creation, crm_status=doc.status)
 
 
 def handle_lead_update(doc, method=None):
 	if not doc.has_value_changed("status"):
 		return
-	if event := STATUS_EVENTS.get(doc.status):
-		queue_event(doc.name, *event, event_time=doc.modified)
+	previous = doc.get_doc_before_save()
+	previous_status = previous.status if previous else None
+	event = STATUS_EVENTS.get(doc.status)
+	if not event:
+		return
+	if event == STATUS_EVENTS.get(previous_status):
+		queue_event(doc.name, *event, event_time=doc.modified, crm_status=doc.status, send=False,
+			response=f"Status changed from {previous_status} to {doc.status}; both map to {event[0]}.")
+		return
+	queue_event(doc.name, *event, event_time=doc.modified, crm_status=doc.status)
 
 
 def handle_deal_after_insert(doc, method=None):
@@ -45,29 +57,40 @@ def handle_deal_after_insert(doc, method=None):
 		queue_event(lead_name, "Qualified Lead", "qualified", event_time=doc.creation)
 
 
-def queue_event(lead_name, event_name, suffix, event_time=None):
-	"""Create one durable event log and enqueue it only when sending is permitted."""
-	if not _app_is_installed() or not _is_send_allowed(lead_name):
+def queue_event(
+	lead_name, event_name, suffix, event_time=None, crm_status=None, send=True, response=None
+):
+	"""Create a status-specific log and enqueue sendable Meta events."""
+	if not _app_is_installed():
 		return None
 
 	lead = frappe.get_doc("CRM Lead", lead_name)
-	event_id = f"{lead.facebook_lead_id or lead.name}_{suffix}"
-	if frappe.db.exists("Meta CAPI Event Log", {"event_id": event_id, "status": "Succeeded"}):
-		return None
-
+	event_time = get_datetime(event_time or now_datetime())
+	transition_key = f"{lead.name}:{crm_status or event_name}:{event_time.isoformat()}"
+	event_id = f"crm_{hashlib.sha256(f'{transition_key}:{suffix}'.encode()).hexdigest()}"
+	can_send = send and _is_send_allowed(lead_name)
 	log_name = frappe.db.get_value("Meta CAPI Event Log", {"event_id": event_id}, "name")
 	if not log_name:
-		log_name = frappe.get_doc(
+		log = frappe.get_doc(
 			{
 				"doctype": "Meta CAPI Event Log",
 				"lead": lead.name,
+				"crm_status": crm_status,
 				"event_name": event_name,
 				"event_id": event_id,
-				"event_time": get_datetime(event_time or now_datetime()),
-				"status": "Queued",
+				"event_time": event_time,
+				"status": "Queued" if can_send else "Skipped",
+				"response": response
+				or (
+					None
+					if can_send
+					else "Meta event not sent: integration is disabled or this lead is not allowed."
+				),
 			}
-		).insert(ignore_permissions=True).name
-	frappe.enqueue("meta_capi_settings.events.send_event", log_name=log_name, queue="short", enqueue_after_commit=True)
+		).insert(ignore_permissions=True)
+		log_name = log.name
+	if can_send:
+		frappe.enqueue("meta_capi_settings.events.send_event", log_name=log_name, queue="short", enqueue_after_commit=True)
 	return log_name
 
 
