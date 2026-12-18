@@ -10,5 +10,17 @@
   "module": "Meta CAPI Settings",
   "name": "CRM Lead-meta_fbc",
   "read_only": 1
+ },
+ {
+  "doctype": "Custom Field",
+  "dt": "CRM Lead",
+  "fieldname": "meta_fbclid",
+  "fieldtype": "Data",
+  "hidden": 1,
+  "insert_after": "meta_fbc",
+  "label": "Meta FBCLID",
+  "module": "Meta CAPI Settings",
+  "name": "CRM Lead-meta_fbclid",
+  "read_only": 1
  }
 ]
