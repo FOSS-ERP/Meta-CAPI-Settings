@@ -1,5 +1,6 @@
 from meta_capi_settings.events import (
 	STATUS_EVENTS,
+	_status_transition,
 	_normalise_city,
 	_normalise_country,
 	_normalise_email,
@@ -17,6 +18,17 @@ def test_status_mapping():
 	assert STATUS_EVENTS["Converted"] == ("Qualified Lead", "qualified")
 	assert STATUS_EVENTS["Junk"] == ("Bad Lead", "bad")
 	assert STATUS_EVENTS["Unqualified"] == ("Bad Lead", "bad")
+
+
+def test_same_classification_is_logged_without_sending():
+	assert _status_transition("New", "Contacted") == (("Lead", "lead"), False)
+	assert _status_transition("Nurture", "Qualified") == (("Qualified Lead", "qualified"), False)
+	assert _status_transition("Junk", "Unqualified") == (("Bad Lead", "bad"), False)
+
+
+def test_cross_classification_transition_is_sendable():
+	assert _status_transition("Contacted", "Nurture") == (("Qualified Lead", "qualified"), True)
+	assert _status_transition("Qualified", "Junk") == (("Bad Lead", "bad"), True)
 
 
 def test_customer_data_normalisation():

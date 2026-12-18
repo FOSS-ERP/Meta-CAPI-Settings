@@ -34,14 +34,20 @@ def handle_lead_update(doc, method=None):
 		return
 	previous = doc.get_doc_before_save()
 	previous_status = previous.status if previous else None
-	event = STATUS_EVENTS.get(doc.status)
+	event, should_send = _status_transition(previous_status, doc.status)
 	if not event:
 		return
-	if event == STATUS_EVENTS.get(previous_status):
+	if not should_send:
 		queue_event(doc.name, *event, event_time=doc.modified, crm_status=doc.status, send=False,
 			response=f"Status changed from {previous_status} to {doc.status}; both map to {event[0]}.")
 		return
 	queue_event(doc.name, *event, event_time=doc.modified, crm_status=doc.status)
+
+
+def _status_transition(previous_status, current_status):
+	"""Return the mapped event and whether this change should send it to Meta."""
+	event = STATUS_EVENTS.get(current_status)
+	return event, bool(event and event != STATUS_EVENTS.get(previous_status))
 
 
 def handle_deal_after_insert(doc, method=None):
@@ -90,7 +96,12 @@ def queue_event(
 		).insert(ignore_permissions=True)
 		log_name = log.name
 	if can_send:
-		frappe.enqueue("meta_capi_settings.events.send_event", log_name=log_name, queue="short", enqueue_after_commit=True)
+		frappe.enqueue(
+			"meta_capi_settings.events.send_event",
+			log_name=log_name,
+			queue="short",
+			enqueue_after_commit=True,
+		)
 	return log_name
 
 
