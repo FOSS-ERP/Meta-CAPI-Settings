@@ -18,6 +18,7 @@ STATUS_EVENTS = {
 	"Junk": ("Bad Lead", "bad"),
 	"Unqualified": ("Bad Lead", "bad"),
 }
+
 MAX_ATTEMPTS = 5
 MAX_EVENT_AGE = timedelta(days=7)
 EVENT_LOG = "Meta CAPI Event Log"
