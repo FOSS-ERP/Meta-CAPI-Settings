@@ -59,8 +59,13 @@ Remove the test event code, turn off Test Mode, and get approval before producti
 | `Nurture`, `Qualified`, `Converted` or a CRM Deal is created | `Qualified Lead` |
 | `Junk`, `Unqualified` | `Bad Lead` |
 
-Changing between statuses in the same group does not send another event. A status
-change sends an event only when it moves the lead to a different Meta classification.
+Changing between statuses in the same group creates a `Logged` row without sending another
+event. A status change queues a Meta event only when it moves the lead to a different
+classification and that event has not already been logged.
+
+For example, `New` queues `Lead`; `Contacted` gets a `Logged` row; `Nurture` queues
+`Qualified Lead`; `Qualified` and `Converted` get `Logged` rows; and `Junk` queues
+`Bad Lead`.
 
 Tokens are stored in a Password field and are never committed to this repository.
 

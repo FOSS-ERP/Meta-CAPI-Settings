@@ -29,7 +29,8 @@ class PayloadValidationError(ValueError):
 
 
 def handle_lead_after_insert(doc, method=None):
-	queue_event(doc.name, "Lead", "lead", event_time=doc.creation, crm_status=doc.status)
+	if event := STATUS_EVENTS.get(doc.status):
+		queue_event(doc.name, *event, event_time=doc.creation, crm_status=doc.status)
 
 
 def handle_lead_update(doc, method=None):
@@ -39,7 +40,7 @@ def handle_lead_update(doc, method=None):
 	previous_status = previous.status if previous else None
 	event = STATUS_EVENTS.get(doc.status)
 	if not event:
-		_log_skipped_status(
+		_log_status_change(
 			doc,
 			("Status Change", "status"),
 			previous_status,
@@ -47,11 +48,16 @@ def handle_lead_update(doc, method=None):
 		)
 		return
 	if event == STATUS_EVENTS.get(previous_status):
-		_log_skipped_status(doc, event, previous_status, "Both statuses map to the same Meta event.")
+		_log_status_change(
+			doc,
+			event,
+			previous_status,
+			f"Duplicate {event[0]} event suppressed; both statuses map to the same Meta classification.",
+		)
 		return
 	log_name = queue_event(doc.name, *event, event_time=doc.modified, crm_status=doc.status)
 	if not log_name:
-		_log_skipped_status(
+		_log_status_change(
 			doc,
 			event,
 			previous_status,
@@ -67,8 +73,8 @@ def _status_event_for_transition(previous_status, current_status):
 	return None
 
 
-def _log_skipped_status(doc, event, previous_status, reason):
-	"""Record a CRM status transition that should not send another Meta event."""
+def _log_status_change(doc, event, previous_status, reason):
+	"""Record a CRM status transition without queuing a duplicate Meta event."""
 	if not _app_is_installed():
 		return None
 	event_time = get_datetime(doc.modified or now_datetime())
@@ -85,7 +91,7 @@ def _log_skipped_status(doc, event, previous_status, reason):
 			"event_name": event[0],
 			"event_id": event_id,
 			"event_time": event_time,
-			"status": "Skipped",
+			"status": "Logged",
 			"response": f"CRM status changed from {previous_status or 'unset'} to {doc.status}. {reason}",
 		}
 	).insert(ignore_permissions=True).name

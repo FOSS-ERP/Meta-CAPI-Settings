@@ -33,6 +33,18 @@ def test_crossing_meta_classifications_emits_new_event():
 	assert _status_event_for_transition("New", "Unqualified") == ("Bad Lead", "bad")
 
 
+def test_requested_status_sequence_sends_one_event_per_classification():
+	assert STATUS_EVENTS["New"] == ("Lead", "lead")
+	assert _status_event_for_transition("New", "Contacted") is None
+	assert _status_event_for_transition("Contacted", "Nurture") == (
+		"Qualified Lead",
+		"qualified",
+	)
+	assert _status_event_for_transition("Nurture", "Qualified") is None
+	assert _status_event_for_transition("Qualified", "Converted") is None
+	assert _status_event_for_transition("Converted", "Junk") == ("Bad Lead", "bad")
+
+
 def test_customer_data_normalisation():
 	assert _normalise_email("  Test@Example.COM ") == "test@example.com"
 	assert _normalise_phone("+91 98765-43210") == "919876543210"
